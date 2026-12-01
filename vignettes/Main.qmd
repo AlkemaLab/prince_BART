@@ -32,21 +32,30 @@ mixed_effect_draws <- function(fit) {
 
 ## Overview
 
-princeBART implements **principal stratification with Bayesian Additive
-Regression Trees (BART)**. It estimates treatment effects for compliers:
-units whose treatment uptake changes in response to an instrument. See
-the [background](background.qmd) for an introduction to principal
-stratification and BART.
+princeBART implements **Principal Stratification with Bayesian Additive
+Regression Trees (BART)** for causal inference with endogenous
+treatments. It estimates treatment effects for compliers—units whose
+treatment status is affected by an instrument.
 
-The framework uses an instrument **Z**, received treatment **W**,
-outcome **Y**, and covariates **X**. The instrument may be randomized
-assignment or an encouragement to take treatment. Covariates can affect
-assignment, uptake, and outcomes; unobserved variables **U** may affect
-uptake and outcomes.
+While the canonical application is noncompliance in randomized
+experiments, the framework applies broadly to any setting with:
+
+- An **instrument Z** that affects treatment uptake but has no direct
+  effect on outcomes
+- An **endogenous treatment W** whose causal effect on Y is of interest
+- **Covariates X** that may confound the Z-W or W-Y relationships
 
 ## Setup and assumptions
 
-The binary model has three principal strata under monotonicity:
+We observe:
+
+- **Z**: Binary instrument (e.g., randomized assignment, geographic
+  variation, policy change)
+- **W**: Binary endogenous treatment/exposure of interest
+- **Y**: Binary outcome (ordinal outcomes are discussed in a different vignette)
+- **X**: Covariates
+
+The population consists of three principal strata:
 
 | Stratum       | W(0) | W(1) |
 |---------------|------|------|
@@ -55,8 +64,7 @@ The binary model has three principal strata under monotonicity:
 | Always-takers | 1    | 1    |
 
 Here W(z) is uptake under assignment z. Defiers, with W(0) = 1 and W(1)
-= 0, are excluded. The current fitter requires a binary outcome; uptake
-can be binary or count/ordinal.
+= 0, are excluded. 
 
 The identifying assumptions are:
 
@@ -78,24 +86,13 @@ $$
 For binary outcomes, this is a difference in outcome probabilities.
 Averaging it over the covariate distribution of compliers gives the
 complier average causal effect (CACE), also called the local average
-treatment effect (LATE).
+treatment effect (LATE). princeBART also targets conditional complier effects given covariates, denoted CATE_C(x).
 
-## Simulated example data
+## Example using simulated data
 
-The built-in simulator separates a reusable setup from data generation.
-Random coefficients use the caller's RNG; the setup's seed controls the
-data.
+The package contains the function `ps_sim_data` to simulate data from a range of settings. 
 
-```{r simulate-data}
-set.seed(1)
-simdata <- ps_sim_data(n = 800, seed = 11)
-head(simdata$data, 5)
-```
-
-By default, $X_1$ and $U$ are independent $N(0,1)$ variables, and $X_2$
-is an independent Bernoulli(0.5) variable. Let
-$\widetilde X = (1, X_1, X_2)$ and
-$\operatorname{expit}(t) = 1/(1+\exp(-t))$. The generator uses
+In its simplest form, the data generating mechanism is given by
 
 $$
 \begin{aligned}
@@ -105,16 +102,21 @@ P(G=g\mid X,U)
 Z\mid X &\sim \mathrm{Bernoulli}\{\operatorname{expit}(\widetilde X^\top\beta)\},\\
 W &=(1-Z)W(0)+ZW(1),\\
 Y\mid X,U,G,W &\sim \mathrm{Bernoulli}\{
-\operatorname{expit}(\widetilde X^\top\theta_G+\delta_G U+\tau_G W)\}.
+\operatorname{expit}(\widetilde X^\top\theta_G+\delta_G U+\tau_G W)\},
 \end{aligned}
 $$
 
+where $\widetilde X = (1, X_1, X_2)$, $X_1$ and $U$ are independent $N(0,1)$ variables, $X_2$ is an independent Bernoulli(0.5) variable, and 
+$\operatorname{expit}(t) = 1/(1+\exp(-t))$. 
+
+TO DO: extend on text below, also simulation.qmd not there.
+
 Coefficients are drawn once from $N(0,1)$. The coefficient $\tau_G$ is a
 treatment effect on the log-odds scale; it is not itself a probability
-difference. For other covariate distributions, transformations, and
+difference.  For other covariate distributions, transformations, and
 fixed coefficients, see [Simulation](Simulation.qmd).
 
-The simulator returns:
+The simulation function returns:
 
 - `data`: observed covariates, Z, W, and Y.
 - `alldata`: also includes transformed covariates, the true stratum G,
@@ -122,15 +124,33 @@ The simulator returns:
   conditional outcome means `mean_y0`/`mean_y1` under Z = 0/1.
 - `setup`: all settings, fixed coefficients, and the stratum weight
   matrix. Its rows index W(0), columns index W(1); zeros exclude strata.
+  
+Example: 
+  
+```{r simulate-data}
+# set.seed(1) # TO DO: not needed?
+simdata <- ps_sim_data(n = 800, seed = 11)
+```
 
+The observed data:
+```{r simulation-obsdata}
+head(simdata$data, 5)
+```
+
+All data, including latent outcomes:
 ```{r simulation-truth-output}
 head(simdata$alldata[c("G", "U", "W0", "W1", "propensity",
                       "mean_y0", "mean_y1")], 5)
 ```
 
-## Basic usage and comparison with 2SLS
+TO DO: extending this to show reader what's going on in these data would be good... some visuals? perhaps we need to do this more generally, let's discuss
 
-The formula is `Y ~ covariates | Z | W`.
+## Basic Usage
+
+
+### Formula Interface
+
+princeBART uses a 2SLS-style formula: `Y ~ covariates | Z | W`
 
 ```{r formula-usage}
 plan(multisession, workers = 4)
@@ -140,13 +160,42 @@ fit <- prince_BART(
   data = simdata$data,
   n_chains = 4, n_warmup = 500, n_samples = 1000
 )
+```
+
+TO DO: consider whether we need to save the fit as per original example
+
+## Extracting Treatment Effects
+
+princeBART provides average effects for compliers (LATE-like effects) via summary() and coef(). 
+These are mixed estimands—averages of conditional complier effects over the empirical covariate distribution—
+and can optionally be restricted to treated compliers (treated_only = TRUE).
+
+```{r estimands}
+#fit <- readRDS(.extdata("fit_intro.rds"))
+
+# Print summary
+print(fit)
+
+# Summary shows strata distribution and treatment effect
 summary(fit)
+
+# Mixed ATE for Compliers (default)
+coef(fit)
 ```
 
 The default summary reports mixed average effects for compliers. Other
 estimands are available through `extract()`, for example
 `extract(fit, "sate_c")` for sample effects; see `?extract` for
-definitions. The simulation supplies a reference by averaging
+definitions. 
+
+
+## Simulation only: comparison with true effects
+
+TO DO: extend this along the lines of extending what's shown for the simulated data to illustrate what the model is estimating 
+
+
+
+The simulation supplies a reference by averaging
 conditional mean differences among the true compliers:
 
 ```{r complier-ground-truth}
@@ -189,6 +238,8 @@ These Wald confidence intervals also rely on adequate instrument
 strength.
 
 ## Segment heterogeneity
+
+TO DO: keep this as it was before for now, as we work on this part. 
 
 The two populations share the same X1 distribution. X2 is always 0 in
 `sim1` and always 1 in `sim2`. They share all coefficients except the
@@ -283,5 +334,3 @@ res$plot$effect +
 res$contrast$summary
 res$plot$diff
 ```
-
-
