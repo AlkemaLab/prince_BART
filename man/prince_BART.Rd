@@ -82,19 +82,37 @@ sensitivity analysis.}
 \item{verbose}{Logical; print progress messages (default: FALSE).}
 }
 \value{
-A list of class \code{"prince_bart"} containing posterior draws from
-all chains, including:
+A list of class \code{"prince_bart"} containing:
 \itemize{
-\item \code{imp}: Imputed latent quantities
-(iteration x chain x variable x unit).
-\item \code{probs}: Posterior draws of probabilities/outcome means.
-\item \code{check}: Ordinal diagnostic array (ordinal mode only).
-\item \code{trees}: Fitted BART trees (if \code{keep_trees = TRUE}).
+\item \code{chains}: A list with one element per MCMC chain. Each chain
+is a named list of posterior draws, stored as matrices with iterations
+in rows and units in columns. For example, \code{fit$chains[[1]]$p_a}
+holds the always-taker probabilities from chain 1.
 \item \code{data}: Stored input data, including \code{X_model}
 (processed covariates used by the fitted model), \code{X_raw}
 (raw covariates when available), \code{X} (compatibility alias to
 \code{X_model}), instrument propensity scores, and outcomes.
 }
+
+Each chain contains, for binary uptake:
+\itemize{
+\item \code{nt}, \code{at}: Imputed never-taker and always-taker indicators.
+\item \code{p_n}, \code{p_a}: Never-taker and always-taker probabilities.
+\item \code{m_y0c}, \code{m_y1c}: Complier outcome means without and with
+uptake.
+\item \code{m_y0n}, \code{m_y1a}: Never-taker and always-taker outcome means.
+}
+
+For ordinal uptake:
+\itemize{
+\item \code{w0}, \code{w1}: Imputed uptake under \eqn{Z = 0} and \eqn{Z = 1}.
+\item \code{m_y0}, \code{m_y1}: Outcome means under \eqn{Z = 0} and \eqn{Z = 1}.
+\item \code{check_w0}, \code{check_w1}: Posterior predictive uptake draws,
+for diagnostics.
+}
+
+If \code{keep_trees = TRUE}, each chain also contains \code{trees}, a table of
+the fitted trees labelled by iteration and model (column \code{m}).
 }
 \description{
 Fits a Bayesian principal stratification model using Bayesian Additive
