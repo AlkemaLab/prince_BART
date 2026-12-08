@@ -10,6 +10,8 @@ navbar:
       menu:
         - text: Introduction
           href: articles/introduction.html
+        - text: Simulating Data
+          href: articles/data-simulation.html
         - text: Generalizing
           href: articles/generalizing.html
         - text: Simulation
@@ -21,6 +23,7 @@ articles:
   - title: Vignettes
     contents:
       - introduction
+      - data-simulation
       - generalizing
       - simulation
       - ordinal

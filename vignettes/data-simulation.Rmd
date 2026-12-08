@@ -1,7 +1,17 @@
 ---
 title: "Simulating data with princeBART"
-format: html
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Simulating data with princeBART}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
 ---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+TODO: add author 
 
 # Overview
 
@@ -24,15 +34,20 @@ $$
 X_1 \sim N(\mu, \sigma^2), \qquad X_2 \sim \mathrm{Bernoulli}(p), \qquad U \sim N(0, 1)
 $$
 
+TODO: explain that just having one X1 and one X2 is the default. refer to more complex settings for information on how to constuct an X matrix with more covariates. 
+TODO: Xtilde does not show up ok (here and below). perhaps nicer to write Xtilde = matrix ones, X1, X2? 
+
 Below, $\tilde X$ contains an intercept, $X_1$ (transformed if requested), and $X_2$,
 
 **2. Principal stratum.** Draw $G = (W(0), W(1))$, the uptake a subject would have under $Z = 0$ and under $Z = 1$. The weight $s_g$ makes stratum $g$ more or less common, and $s_g = 0$ removes it:
 
 $$
-P(G = g \mid X, U) \propto s_g \exp(\tilde X^\top \alpha_g + \gamma_g U)
+P(G = g \mid X, U) \propto s_g \exp(\tilde X^\top \alpha_g + \gamma_g U).
 $$
 
-With binary uptake, the strata are never-takers $(0,0)$, compliers $(0,1)$, always-takers $(1,1)$, and defiers $(1,0)$. Defiers are excluded by default with $$s_{(1,0)}=0$$.
+With binary uptake, the strata are never-takers $(0,0)$, compliers $(0,1)$, always-takers $(1,1)$, and defiers $(1,0)$. Defiers are excluded by default with $s_{(1,0)}=0.$
+
+TODO minor: in terms of notation, do we use g = (nt, at, co), from paper, or the (0,1) type notation you use here? just try to be consistent as much as possible.   
 
 **3. Instrument and uptake.** Draw $Z$ from the observed covariates. The observed uptake is the one that matches $Z$:
 
@@ -41,6 +56,8 @@ P(Z = 1 \mid X) = \mathrm{expit}(\tilde X^\top \beta), \qquad W = W(Z)
 $$
 
 where $\mathrm{expit}(t) = 1 / (1 + e^{-t})$.
+
+TODO: W = W(Z) is not clear/misses G. 
 
 **4. Outcome.** Draw $Y$ given the covariates, the stratum, and the uptake:
 
@@ -52,7 +69,7 @@ Here $\tau_G$ is the effect of uptake in stratum $G$, on the log-odds scale.
 
 With `y_type = "continuous"`, $Y$ is instead normal, with the expression inside $\mathrm{expit}$ as its mean. The standard deviation is supplied as a parameter default to 1.
 
-**Why principal stratification?** $U$ is an unmeasured confounder: it affects both uptake (step 2) and the outcome (step 4). Comparing subjects with different $W$ is therefore biased, even after adjusting for $X$. The instrument does not depend on $U$, and a subject's stratum does not change with $Z$. Comparing $Z = 1$ with $Z = 0$ among compliers with the same $X$ therefore gives a causal effect. Strata are not fully observed in real data, so `prince_BART()` has to infer them.
+
 
 # Basic usage
 
@@ -98,7 +115,10 @@ names(sim$setup)
 
 ## Nonlinear covariate effects
 
-Use `x1_transform` to let $X_1$ act through a nonlinear function, such as $\sin(x)$. `data` keeps the original `x1_1`, so a model has to learn the curve itself. This is where princeBART helps: BART does not need the functional form to be specified to address non-linearity.
+Use `x1_transform` to let $X_1$ act through a nonlinear function, such as $\sin(x)$. `data` keeps the original `x1_1`, so a model has to learn the curve itself. 
+
+TODO: explain this in more detail, add updated equation(s), does the Xmatrix as used above now have the transformed X in all 3 models?  
+
 
 ```{r}
 sim_sin <- ps_sim_data(x1_transform = sin)
@@ -106,6 +126,8 @@ head(sim_sin$alldata[, c("x1_1", "x1_t_1")])
 ```
 
 ## Ordinal uptake
+
+TODO: given that we haven't focused on ordinal W yet, what about mentioning this here but noting that this functionality is not yet fully tested?
 
 Use `w_levels` to set the number of uptake levels. With four levels, $W$ takes the values 0 to 3. By default, ordinal uptake can only stay the same or decrease under $Z = 1$, so $W(1) \le W(0)$, as `prince_BART()` assumes. The following code shows the number of people in each stratum with 100 subjects.
 
@@ -128,6 +150,10 @@ head(sim_covariates$data)
 ```
 
 ## A fixed effect for compliers
+
+TODO minor: I'm in favor of renaming this as "Fixing parameters" and explain that the default is to draw them at random but that any subset can be fixed , then give this specific example. 
+
+TODO main: how the coefficients are stored and how to assign/update them seems non ideal in terms of user-friendliness/making this function easy to understand and work with. Why not have the set up be a tibble with parameters names instead? then some help functions can go back and forth between the coeff tibble and say a matrix like the current y_w.
 
 The effect of uptake, $\tau_G$, is stored in the coefficient block `y_w`. Its rows are $W(0)$ and its columns are $W(1)$, so the complier effect is in row 1, column 2. Here we set it to 1, and effects for other strata to be 0. It will throw a warning reminding you that all other coefficients are still randomly drawn.
 
