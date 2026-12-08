@@ -1,0 +1,215 @@
+---
+title: "Simulating data with princeBART"
+format: html
+---
+
+# Overview
+
+The simulation module generates data from an instrumental variable study in which the truth is known. You can use it to try out `prince_BART()` or to check how well a method recovers the true effect.
+
+It has two functions:
+
+- `ps_sim_setup()` chooses the settings and coefficients.
+- `ps_sim_data()` generates a dataset from them.
+
+For a quick dataset, `ps_sim_data()` is all you need.
+
+# Data generating mechanism
+
+Each subject has an instrument $Z$ (0 or 1), an uptake $W$, and an outcome $Y$. The data are generated in four steps.
+
+**1. Covariates.** Draw continuous covariates $X_1$, binary covariates $X_2$, and an unmeasured variable $U$:
+
+$$
+X_1 \sim N(\mu, \sigma^2), \qquad X_2 \sim \mathrm{Bernoulli}(p), \qquad U \sim N(0, 1)
+$$
+
+Below, $\tilde X$ contains an intercept, $X_1$ (transformed if requested), and $X_2$,
+
+**2. Principal stratum.** Draw $G = (W(0), W(1))$, the uptake a subject would have under $Z = 0$ and under $Z = 1$. The weight $s_g$ makes stratum $g$ more or less common, and $s_g = 0$ removes it:
+
+$$
+P(G = g \mid X, U) \propto s_g \exp(\tilde X^\top \alpha_g + \gamma_g U)
+$$
+
+With binary uptake, the strata are never-takers $(0,0)$, compliers $(0,1)$, always-takers $(1,1)$, and defiers $(1,0)$. Defiers are excluded by default with $$s_{(1,0)}=0$$.
+
+**3. Instrument and uptake.** Draw $Z$ from the observed covariates. The observed uptake is the one that matches $Z$:
+
+$$
+P(Z = 1 \mid X) = \mathrm{expit}(\tilde X^\top \beta), \qquad W = W(Z)
+$$
+
+where $\mathrm{expit}(t) = 1 / (1 + e^{-t})$.
+
+**4. Outcome.** Draw $Y$ given the covariates, the stratum, and the uptake:
+
+$$
+P(Y = 1 \mid X, U, G, W) = \mathrm{expit}(\tilde X^\top \theta_G + \delta_G U + \tau_G W)
+$$
+
+Here $\tau_G$ is the effect of uptake in stratum $G$, on the log-odds scale.
+
+With `y_type = "continuous"`, $Y$ is instead normal, with the expression inside $\mathrm{expit}$ as its mean. The standard deviation is supplied as a parameter default to 1.
+
+**Why principal stratification?** $U$ is an unmeasured confounder: it affects both uptake (step 2) and the outcome (step 4). Comparing subjects with different $W$ is therefore biased, even after adjusting for $X$. The instrument does not depend on $U$, and a subject's stratum does not change with $Z$. Comparing $Z = 1$ with $Z = 0$ among compliers with the same $X$ therefore gives a causal effect. Strata are not fully observed in real data, so `prince_BART()` has to infer them.
+
+# Basic usage
+
+By default, `ps_sim_data()` generates 100 subjects with one continuous covariate, one binary covariate, binary uptake, and a binary outcome. All coefficients are drawn at random from $N(0, 1)$.
+
+```{r}
+library(princeBART)
+set.seed(1)
+sim <- ps_sim_data()
+names(sim)
+```
+
+`data` contains what a real study would observe. It can be passed directly to `prince_BART()`.
+
+```{r}
+head(sim$data)
+```
+
+`alldata` adds the hidden variables that a real study would not observe.
+
+```{r}
+head(sim$alldata)
+```
+
+The following table describes the additional variables:
+
+| Column               | Meaning                                            |
+|:---------------------|:---------------------------------------------------|
+| `x1_t_1`             | `x1_1` after transformation (unchanged by default) |
+| `G`                  | Principal stratum, written as `(W0,W1)`            |
+| `U`                  | Unmeasured confounder                              |
+| `W0`, `W1`           | Uptake under $Z = 0$ and $Z = 1$                   |
+| `propensity`         | $P(Z = 1 \mid X)$                                  |
+| `mean_y0`, `mean_y1` | Expected outcome under $Z = 0$ and $Z = 1$         |
+
+`setup` stores the settings and coefficients, so that they can be reused.
+
+```{r}
+names(sim$setup)
+```
+
+# More complex settings
+
+## Nonlinear covariate effects
+
+Use `x1_transform` to let $X_1$ act through a nonlinear function, such as $\sin(x)$. `data` keeps the original `x1_1`, so a model has to learn the curve itself. This is where princeBART helps: BART does not need the functional form to be specified to address non-linearity.
+
+```{r}
+sim_sin <- ps_sim_data(x1_transform = sin)
+head(sim_sin$alldata[, c("x1_1", "x1_t_1")])
+```
+
+## Ordinal uptake
+
+Use `w_levels` to set the number of uptake levels. With four levels, $W$ takes the values 0 to 3. By default, ordinal uptake can only stay the same or decrease under $Z = 1$, so $W(1) \le W(0)$, as `prince_BART()` assumes. The following code shows the number of people in each stratum with 100 subjects.
+
+```{r}
+sim_ordinal <- ps_sim_data(w_levels = 4)
+table(W0 = sim_ordinal$alldata$W0, W1 = sim_ordinal$alldata$W1)
+```
+
+## Several covariates with different distributions
+
+Use `nx1` and `nx2` to set the number of continuous and binary covariates. Give `x1_mean`, `x1_sd`, and `x2_p` one value per covariate.
+
+```{r}
+sim_covariates <- ps_sim_data(
+  n = 1000,
+  nx1 = 2, x1_mean = c(0, 5), x1_sd = c(1, 2),
+  nx2 = 2, x2_p = c(0.2, 0.7)
+)
+head(sim_covariates$data)
+```
+
+## A fixed effect for compliers
+
+The effect of uptake, $\tau_G$, is stored in the coefficient block `y_w`. Its rows are $W(0)$ and its columns are $W(1)$, so the complier effect is in row 1, column 2. Here we set it to 1, and effects for other strata to be 0. It will throw a warning reminding you that all other coefficients are still randomly drawn.
+
+```{r}
+effect <- matrix(c(0, 1,
+                   0, 0), nrow = 2, byrow = TRUE)
+sim_effect <- ps_sim_data(n = 1000, coefficients = list(y_w = effect))
+```
+
+This effect is on the log-odds scale. For the effect on the probability scale, average the difference in expected outcomes among compliers.
+
+```{r}
+compliers <- subset(sim_effect$alldata, G == "(0,1)")
+mean(compliers$mean_y1 - compliers$mean_y0)
+```
+
+`?ps_sim_setup` lists all coefficient blocks and their dimensions.
+
+## Allowing defiers
+
+`stratum_weights` has the same layout: $W(0)$ in rows and $W(1)$ in columns. Defiers are in row 2, column 1, where the default weight is 0. A positive weight adds them. Note that the weights are relative, and the final shares also depend on the coefficients. The following shows the number of subjects in each stratum.
+
+```{r}
+weights <- matrix(c(1, 1,
+                    0.3, 1), nrow = 2, byrow = TRUE)
+sim_defiers <- ps_sim_data(n = 1000, stratum_weights = weights)
+table(sim_defiers$alldata$G)
+```
+
+`prince_BART()` assumes that there are no defiers, so data like these show what happens when that assumption fails.
+
+# Reuse and edit previous setup
+
+## Reuse the setup of an earlier simulation
+
+Every simulation returns its setup. Pass it back to `ps_sim_data()` to get new data with the same coefficients.
+
+```{r}
+setup_new <- sim$setup
+sim_new <- ps_sim_data(setup = setup_new)
+head(sim_new$data)
+```
+
+## Create one setup for multiple runs
+
+You can also create the setup first and use it as often as you like. Without a seed, each run gives different data from the same model.
+
+```{r}
+setup <- ps_sim_setup(n = 500)
+run1 <- ps_sim_data(setup)
+run2 <- ps_sim_data(setup)
+c(mean(run1$data$Y), mean(run2$data$Y))
+```
+
+If the setup has a fixed seed, every run gives the same data until you change it.
+
+## Edit a setup
+
+A setup is a list, so you can change its values directly. Here we set the complier effect to $-1$ and make compliers five times as heavily weighted as before.
+
+```{r}
+setup_edited <- setup
+setup_edited$coefficients$y_w[1, 2] <- -1
+setup_edited$stratum_weights[1, 2] <- 5
+run3 <- ps_sim_data(setup_edited)
+
+```
+
+We then compare the number of subjects in each stratum. It is clear that in the edited setup, the number of compliers increased.
+
+```{r}
+table(run1$alldata$G)
+table(run3$alldata$G)
+```
+
+Be careful when editing: the coefficients and stratum weights must match the number of covariates and uptake levels. Changing `nx1`, `nx2`, or `w_levels` in an existing setup causes an error, because the rest of the setup still has the old dimensions.
+
+```{r}
+#| error: true
+setup_broken <- setup
+setup_broken$nx1 <- 2
+ps_sim_data(setup_broken)
+```
+
+To change these settings, create a new setup with `ps_sim_setup()`.
