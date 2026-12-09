@@ -6,8 +6,7 @@
 #'
 #' @param prince_bart_fit A fitted object from \code{prince_BART}.
 #'
-#' @return A 4D array with dimensions (iteration, chain, variable, unit)
-#'   containing imputed potential outcomes:
+#' @return A list of chains, each containing iteration-by-unit matrices:
 #'   \item{y0}{Imputed Y(0) for compliers}
 #'   \item{y1}{Imputed Y(1) for compliers}
 #'   \item{cy0}{Imputed Y(0) with induced correlation}
@@ -15,58 +14,34 @@
 #'
 #' @keywords internal
 imput_potentialoutcomes_c <- function(prince_bart_fit) {
-  data  <- prince_bart_fit$data
-  probs <- prince_bart_fit$probs
+  Y <- prince_bart_fit$data$Y
+  Z <- prince_bart_fit$data$Z
+  lapply(prince_bart_fit$chains, function(chain) {
+    my0 <- chain$m_y0c
+    my1 <- chain$m_y1c
+    n_iter <- nrow(my0)
+    y_observed <- matrix(rep(Y, each = n_iter), nrow = n_iter)
 
-  Y <- data$Y
-  Z <- data$Z
-  N <- length(Y)
+    draw_binary <- function(prob) {
+      matrix(stats::rbinom(length(prob), 1, as.vector(prob)),
+        nrow = n_iter, ncol = length(Y))
+    }
+    y0 <- draw_binary(my0)
+    y1 <- draw_binary(my1)
+    y0[, Z == 0] <- y_observed[, Z == 0, drop = FALSE]
+    y1[, Z == 1] <- y_observed[, Z == 1, drop = FALSE]
 
-  my0co <- probs[, , "m_y0c", ]
-  my1co <- probs[, , "m_y1c", ]
+    k0 <- (my0 / (my1 + .0001)) * (my0 < my1) +
+      ((1 - my0) / (1 - my1 + .0001)) * (my0 > my1)
+    k1 <- (my1 / (my0 + .0001)) * (my1 < my0) +
+      ((1 - my1) / (1 - my0 + .0001)) * (my1 > my0)
+    mu0cc <- my0 + (y_observed - my1) * k0
+    mu1cc <- my1 + (y_observed - my0) * k1
+    cy0 <- draw_binary(mu0cc)
+    cy1 <- draw_binary(mu1cc)
+    cy0[, Z == 0] <- y_observed[, Z == 0, drop = FALSE]
+    cy1[, Z == 1] <- y_observed[, Z == 1, drop = FALSE]
 
-  # Standard imputations
-  y0c <- apply(my0co, 1:2, function(p) {
-    (Z == 1) * stats::rbinom(N, 1, p) + (Z == 0) * Y
+    list(y0 = y0, y1 = y1, cy0 = cy0, cy1 = cy1)
   })
-  y1c <- apply(my1co, 1:2, function(p) {
-    (Z == 1) * Y + (Z == 0) * stats::rbinom(N, 1, p)
-  })
-
-  # Imputations with induced correlation
-  ycc <- apply(probs[, , c("m_y0c", "m_y1c"), ], 1:2, function(m) {
-    my0co <- m["m_y0c", ]
-    my1co <- m["m_y1c", ]
-
-    s0 <- cbind(my0co, 1 - my0co) < cbind(my1co, 1 - my1co)
-    m0 <- cbind(my0co, 1 - my0co) / (cbind(my1co, 1 - my1co) + .0001)
-    k0 <- rowSums(m0 * s0)
-
-    s1 <- cbind(my1co, 1 - my1co) < cbind(my0co, 1 - my0co)
-    m1 <- cbind(my1co, 1 - my1co) / (cbind(my0co, 1 - my0co) + .0001)
-    k1 <- rowSums(m1 * s1)
-
-    mu0cc <- my0co + (Y - my1co) * k0
-    mu1cc <- my1co + (Y - my0co) * k1
-
-    y0cc <- (Z == 1) * stats::rbinom(N, 1, mu0cc) + (Z == 0) * Y
-    y1cc <- (Z == 1) * Y + (Z == 0) * stats::rbinom(N, 1, mu1cc)
-
-    data.frame(y0cc, y1cc)
-  }, simplify = FALSE)
-
-  y0cc <- apply(ycc, 1:2, function(x) x[[1]]$y0cc)
-  y1cc <- apply(ycc, 1:2, function(x) x[[1]]$y1cc)
-
-  imp <- abind::abind(list(y0c, y1c, y0cc, y1cc), along = 4)
-  imp <- aperm(imp, c(2, 3, 4, 1))
-
-  dimnames(imp) <- list(
-    iteration = NULL,
-    chain = NULL,
-    variable = c("y0", "y1", "cy0", "cy1"),
-    unit = NULL
-  )
-
-  imp
 }
