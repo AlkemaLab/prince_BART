@@ -221,6 +221,23 @@ ps_sim_data(setup_broken)
 `?ps_sim_setup` lists all coefficient blocks and their dimensions.
 
 
+## Removing the unmeasured confounder
+
+By default, $U$ affects both the principal stratum (through $\gamma_g$, block `g_u`) and the outcome (through $\delta_g$, block `y_u`). Setting both blocks to zero generates data without $U$. Assigning with `[] <- 0` keeps the dimensions of the blocks.
+
+```{r}
+set.seed(3)
+setup_no_u <- ps_sim_setup(n = 20000)
+setup_no_u$coefficients$y_w[1, 2] <- 1  # complier effect on the log odds scale
+setup_no_u$coefficients$g_u[] <- 0
+setup_no_u$coefficients$y_u[] <- 0
+sim_no_u <- ps_sim_data(setup_no_u)
+```
+
+`alldata` still has a column `U`, but it no longer affects any variable. Another option is to set only `g_u` to zero: $U$ then changes the outcome without being a confounder.
+
+
+
 ## Allowing defiers
 
 `stratum_weights` uses the same $K \times K$ layout as the coefficients: $W(0)$ in rows and $W(1)$ in columns. Defiers are in row 2, column 1, where the default weight is 0. A positive weight adds them. Note that the weights are relative, and the final shares also depend on the coefficients. The following shows the number of subjects in each stratum.
