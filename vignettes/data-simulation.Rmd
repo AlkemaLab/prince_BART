@@ -28,7 +28,7 @@ For a quick dataset, `ps_sim_data()` is all you need.
 
 Each subject has an instrument $Z$ (0 or 1), an uptake $W$, and an outcome $Y$. The data are generated in five steps.
 
-**1. Covariates.** The data simulation function allows for simulations based on a number of continuous and binary covariates, explained further below. The default general set up uses a continuous covariate $X_1$, a binary covariate $X_2$, and an unmeasured variable $U$:
+**1. Covariates.** The data simulation function allows for simulations based on a number of continuous and binary covariates, explained further below. The default general setup uses a continuous covariate $X_1$, a binary covariate $X_2$, and an unmeasured variable $U$:
 
 $$
 X_1 \sim N(\mu, \sigma^2), \qquad X_2 \sim \mathrm{Bernoulli}(p), \qquad U \sim N(0, 1)
@@ -42,7 +42,7 @@ $$
 P(G = g \mid \mathbf{x}, U) \propto s_g \exp(\mathbf{x}^\top \alpha_g + \gamma_g U).
 $$
 
-With binary uptake, the strata are never-takers $(0,0)$, compliers $(0,1)$, always-takers $(1,1)$, and defiers $(1,0)$. Defiers are excluded by default with $s_{(1,0)}=0.$
+With binary uptake, the strata are never-takers $(0,0)$, compliers $(0,1)$, always-takers $(1,1)$, and defiers $(1,0)$. Defiers are excluded by default with $s_{(1,0)}=0$.
 
 **3. Instrument.** Assignment of the instrument $Z$ depends on covariates:
 
@@ -61,16 +61,16 @@ $$
 **5. Outcome.** Draw $Y$ given the covariates, the stratum, and the uptake:
 
 $$
-P(Y = 1 \mid \mathbf{x}, U, G, W) = \mathrm{expit}(\mathbf{x}^\top \theta_G + \delta_G U + \tau_G W)
+P(Y = 1 \mid \mathbf{x}, U, G, W) = \mathrm{expit}(\mathbf{x}^\top \theta_G + \delta_G U + \tau_G(\mathbf{x}) W)
 $$
 
-Here $\tau_G$ is the effect of uptake in stratum $G$, on the log-odds scale.
+Here $\tau_G(\mathbf{x}) = \mathbf{x}^\top \lambda_G$ is the effect of uptake in stratum $G$, on the log-odds scale. By default it does not depend on $\mathbf{x}$; see [Effect heterogeneity](#effect-heterogeneity).
 
 With `y_type = "continuous"`, $Y$ is instead normal, with the expression inside $\mathrm{expit}$ as its mean. The standard deviation is supplied as a parameter that defaults to 1.
 
 # Basic usage
 
-By default, `ps_sim_data()` generates 100 subjects with one continuous covariate, one binary covariate, binary uptake, and a binary outcome. $X_1$ enters linearly, and all coefficients are drawn at random from $N(0, 1)$. Because the stratum coefficients are random too, the share of each stratum varies a lot between setups, and the share of compliers can be small. Check it with `table(sim$alldata$G)` before using a dataset.
+By default, `ps_sim_data()` generates 100 subjects with one continuous covariate, one binary covariate, binary uptake, and a binary outcome. $X_1$ enters linearly, the uptake effect does not vary with the covariates, and all other coefficients are drawn at random from $N(0, 1)$. Because the stratum coefficients are random too, the share of each stratum varies a lot between setups, and the share of compliers can be small. Check it with `table(sim$alldata$G)` before using a dataset.
 
 ```{r}
 library(princeBART)
@@ -175,9 +175,8 @@ head(sim_covariates$data)
 
 ## Fixing coefficients
 
-*Implementation note: we may update how coefficients are stored to make it easier to see how to update what parameter.*
 
-By default, all coefficients are randomly drawn from $N(0,1)$. If you want to fix a coefficient, the easiest way is to specify a setup and then edit it. A setup is a list, so you can change its values directly. Coefficients that differ by stratum are stored as $K \times K$ matrices, where $K$ is the number of uptake levels (`w_levels`). Rows are $W(0)$ and columns are $W(1)$, and because R indexes from 1, index 1 means uptake level 0. For binary uptake, `[1, 1]` is the never-takers $(0,0)$, `[1, 2]` the compliers $(0,1)$, `[2, 1]` the defiers $(1,0)$, and `[2, 2]` the always-takers $(1,1)$. Blocks for covariates, such as `y_x1`, have an extra first dimension with one slice per covariate.
+By default, all coefficients are randomly drawn from $N(0,1)$, except the effect modifiers `y_wx1` and `y_wx2`, which are 0. If you want to fix a coefficient, the easiest way is to specify a setup and then edit it. A setup is a list, so you can change its values directly. Coefficients that differ by stratum are stored as $K \times K$ matrices indexed [W(0), W(1)], where $K$ is the number of uptake levels (`w_levels`): rows are $W(0)$ and columns are $W(1)$, and because R indexes from 1, index 1 means uptake level 0. For binary uptake, `[1, 1]` is the never-takers $(0,0)$, `[1, 2]` the compliers $(0,1)$, `[2, 1]` the defiers $(1,0)$, and `[2, 2]` the always-takers $(1,1)$. Blocks for covariates, such as `y_x1`, are arrays indexed [W(0), W(1), covariate index]: one $K \times K$ matrix per covariate, named after the data columns. For example, `y_x1[1, 2, 1]`, or equivalently `y_x1[1, 2, "x1_1"]`, is the outcome slope of the first continuous covariate for compliers. In the uptake-effect blocks `y_w`, `y_wx1`, and `y_wx2`, entries that cannot affect the outcome are `NA`: those for never-takers, whose uptake is always 0, and those for strata that are excluded, such as defiers by default. For always-takers, the uptake effect only shifts the level of the outcome, because their uptake never changes, so it is 0 by default.
 
 Here we set the complier effect, `y_w[1, 2]`, to $-1$ on the log odds scale.
 
@@ -201,12 +200,12 @@ You may also supply the coefficients directly to `ps_sim_data`. `ps_sim_data()` 
 
 ```{r}
 
-effect <- matrix(c(0, 1,
-                   0, 0), nrow = 2, byrow = TRUE)
+effect <- matrix(c(NA, 1,
+                   NA, 0), nrow = 2, byrow = TRUE)
 run4 <- ps_sim_data(n = 1000, coefficients = list(y_w = effect))
 
-alldata_co <- run4$alldata[run4$alldata$G=="(0,1)",]
-mean(logit(alldata_co$mean_y1)-logit(alldata_co$mean_y0))
+alldata_co <- run4$alldata[run4$alldata$G == "(0,1)",]
+range(logit(alldata_co$mean_y1) - logit(alldata_co$mean_y0))
 ```
 
 Be careful when editing: the coefficients and stratum weights must match the number of covariates and uptake levels. Otherwise, it will cause an error:
@@ -219,6 +218,33 @@ ps_sim_data(setup_broken)
 ```
 
 `?ps_sim_setup` lists all coefficient blocks and their dimensions.
+
+
+## Effect heterogeneity
+
+By default, the uptake effect is the same for every subject in a stratum on the log odds scale. To let it vary with the covariates, set the effect-modification blocks `y_wx1` and `y_wx2`. The uptake effect in stratum $G$ is then
+
+$$
+\tau_G(\mathbf{x}) = \mathbf{x}^\top \lambda_G,
+$$
+
+where the intercept of $\lambda_G$ is `y_w` and the slopes for the continuous and binary covariates are `y_wx1` and `y_wx2`. These blocks have the same layout as `y_x1` and `y_x2`, [W(0), W(1), covariate index]: for example, `y_wx1[1, 2, 1]` is the slope of the first continuous covariate for compliers. By default, these coefficients are set to zero.
+
+In the next example, we set the complier effect to $-1 + X_1$ on the log odds scale:
+
+```{r}
+set.seed(4)
+setup_het <- ps_sim_setup(n = 1000)
+setup_het$coefficients$y_w
+setup_het$coefficients$y_wx1
+```
+
+```{r}
+setup_het$coefficients$y_w[1, 2] <- -1
+setup_het$coefficients$y_wx1[1, 2, 1] <- 1
+setup_het$coefficients$y_w
+setup_het$coefficients$y_wx1
+```
 
 
 ## Removing the unmeasured confounder
@@ -248,6 +274,8 @@ weights <- matrix(c(1, 1,
 sim_defiers <- ps_sim_data(n = 1000, stratum_weights = weights)
 table(sim_defiers$alldata$G)
 ```
+
+Because the setup is created with these weights, the defiers get their own coefficients, including an uptake effect in `y_w[2, 1]`. To add defiers to an existing setup instead, set `y_w[2, 1]` as well as the weight; otherwise `ps_sim_data()` stops with an error.
 
 `prince_BART()` assumes that there are no defiers, so data like these show what happens when that assumption fails.
 

@@ -47,10 +47,13 @@ all of them, or a vector of length \code{nx2}.}
 
 \item{coefficients}{One of:
 \itemize{
-\item \code{"random"} (default): draw every coefficient from N(0, 1).
-\item A single number: use it for every coefficient.
+\item \code{"random"} (default): draw every coefficient from N(0, 1), except the
+effect modifiers \code{y_wx1} and \code{y_wx2}, which are 0.
+\item A single number: use it for every coefficient, except \code{y_wx1} and
+\code{y_wx2}, which are 0.
 \item A named list of the blocks described under \strong{Coefficients}. Blocks left
-out are drawn from N(0, 1), with a warning.
+out are drawn from N(0, 1), with a warning, except \code{y_wx1} and \code{y_wx2},
+which are 0 without a warning.
 }}
 
 \item{seed}{Seed for generating data, or \code{NULL} to use the current random
@@ -95,9 +98,11 @@ all independent.
 assigned instrument:
 \deqn{W = W(Z) = (1 - Z) W(0) + Z W(1)}{W = W(Z) = (1 - Z) * W(0) + Z * W(1)}
 \item \strong{Outcome.} Compute the score
-\deqn{\eta = \mathbf{x}^\top \theta_G + \delta_G U + \tau_G W}{eta = x'theta_G + delta_G * U + tau_G * W}
+\deqn{\eta = \mathbf{x}^\top \theta_G + \delta_G U + \tau_G(\mathbf{x}) W, \qquad \tau_G(\mathbf{x}) = \mathbf{x}^\top \lambda_G}{eta = x'theta_G + delta_G * U + tau_G(x) * W, with tau_G(x) = x'lambda_G}
 and draw \eqn{Y} from \eqn{\mathrm{Bernoulli}(\mathrm{expit}(\eta))}{Bernoulli(expit(eta))}
 if binary, or from \eqn{N(\eta, \sigma_y^2)}{N(eta, sigma_y^2)} if continuous.
+The uptake effect \eqn{\tau_G(\mathbf{x})}{tau_G(x)} varies with the
+covariates only if \code{y_wx1} or \code{y_wx2} is nonzero; by default both are 0.
 }
 
 The instrument affects the outcome only through uptake, so the exclusion
@@ -109,19 +114,33 @@ restriction always holds.
 Names start with the model they belong to: \code{g_} for the stratum, \code{z_} for the
 instrument, and \code{y_} for the outcome. With K = \code{w_levels}, the blocks are:\tabular{lll}{
    \strong{Block} \tab \strong{Symbol} \tab \strong{Dimensions} \cr
-   \code{g_intercept}, \code{g_x1}, \code{g_x2} \tab \eqn{\alpha_g}{alpha_g} \tab K x K, \code{nx1} x K x K, \code{nx2} x K x K \cr
+   \code{g_intercept}, \code{g_x1}, \code{g_x2} \tab \eqn{\alpha_g}{alpha_g} \tab K x K, K x K x \code{nx1}, K x K x \code{nx2} \cr
    \code{g_u} \tab \eqn{\gamma_g}{gamma_g} \tab K x K \cr
    \code{z_intercept}, \code{z_x1}, \code{z_x2} \tab \eqn{\beta}{beta} \tab 1, \code{nx1}, \code{nx2} \cr
-   \code{y_intercept}, \code{y_x1}, \code{y_x2} \tab \eqn{\theta_g}{theta_g} \tab K x K, \code{nx1} x K x K, \code{nx2} x K x K \cr
+   \code{y_intercept}, \code{y_x1}, \code{y_x2} \tab \eqn{\theta_g}{theta_g} \tab K x K, K x K x \code{nx1}, K x K x \code{nx2} \cr
    \code{y_u} \tab \eqn{\delta_g}{delta_g} \tab K x K \cr
-   \code{y_w} \tab \eqn{\tau_g}{tau_g} \tab K x K \cr
+   \code{y_w}, \code{y_wx1}, \code{y_wx2} \tab \eqn{\lambda_g}{lambda_g} \tab K x K, K x K x \code{nx1}, K x K x \code{nx2} \cr
 }
 
 
-The K x K part is indexed by W(0), then W(1), both starting at 0. For binary
-uptake, \code{y_w[1, 2]} is therefore the uptake effect for compliers (W(0) = 0,
-W(1) = 1). \code{y_w} is the change per unit of uptake, in log-odds for binary
-outcomes and in the mean for continuous outcomes.
+Blocks without covariates are K x K matrices indexed \verb{[W(0), W(1)]}. Blocks
+with covariates are arrays indexed \verb{[W(0), W(1), covariate index]}: one K x K
+matrix per covariate, named after the data columns (\code{x1_1}, \code{x1_2}, ...).
+Because R indexes from 1, index 1 means uptake level 0. For binary uptake,
+\code{y_w[1, 2]} is therefore the uptake effect for compliers (W(0) = 0,
+W(1) = 1) when all covariates are 0, and \code{y_wx1[1, 2, j]} is how much that
+effect changes per unit of the j-th transformed \code{x1}. The uptake effect is
+the change per unit of uptake, in log-odds for binary outcomes and in the
+mean for continuous outcomes.
+
+Some entries of \code{y_w}, \code{y_wx1}, and \code{y_wx2} cannot affect the outcome: those
+for never-takers (W(0) = W(1) = 0), whose uptake is always 0, and those for
+strata with zero weight, such as defiers by default. These entries are \code{NA},
+also when you supply values for them. If you give a stratum positive weight
+in an existing setup, set its entry in \code{y_w} first; its entries in \code{y_wx1}
+and \code{y_wx2} become 0 unless you set them. In strata whose uptake
+does not change (W(0) = W(1) > 0, such as always-takers), the uptake effect
+only shifts the outcome level, so random or constant \code{y_w} is 0 there.
 }
 
 \examples{

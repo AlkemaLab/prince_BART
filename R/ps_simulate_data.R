@@ -22,10 +22,13 @@
 #' @param x2_p Probability that a binary covariate equals 1. Give one value for
 #'   all of them, or a vector of length `nx2`.
 #' @param coefficients One of:
-#'   * `"random"` (default): draw every coefficient from N(0, 1).
-#'   * A single number: use it for every coefficient.
+#'   * `"random"` (default): draw every coefficient from N(0, 1), except the
+#'     effect modifiers `y_wx1` and `y_wx2`, which are 0.
+#'   * A single number: use it for every coefficient, except `y_wx1` and
+#'     `y_wx2`, which are 0.
 #'   * A named list of the blocks described under **Coefficients**. Blocks left
-#'     out are drawn from N(0, 1), with a warning.
+#'     out are drawn from N(0, 1), with a warning, except `y_wx1` and `y_wx2`,
+#'     which are 0 without a warning.
 #' @param seed Seed for generating data, or `NULL` to use the current random
 #'   number stream. It does not affect random coefficients: to reproduce those,
 #'   call [set.seed()] before `ps_sim_setup()`.
@@ -53,9 +56,11 @@
 #'    assigned instrument:
 #'    \deqn{W = W(Z) = (1 - Z) W(0) + Z W(1)}{W = W(Z) = (1 - Z) * W(0) + Z * W(1)}
 #' 5. **Outcome.** Compute the score
-#'    \deqn{\eta = \mathbf{x}^\top \theta_G + \delta_G U + \tau_G W}{eta = x'theta_G + delta_G * U + tau_G * W}
+#'    \deqn{\eta = \mathbf{x}^\top \theta_G + \delta_G U + \tau_G(\mathbf{x}) W, \qquad \tau_G(\mathbf{x}) = \mathbf{x}^\top \lambda_G}{eta = x'theta_G + delta_G * U + tau_G(x) * W, with tau_G(x) = x'lambda_G}
 #'    and draw \eqn{Y} from \eqn{\mathrm{Bernoulli}(\mathrm{expit}(\eta))}{Bernoulli(expit(eta))}
 #'    if binary, or from \eqn{N(\eta, \sigma_y^2)}{N(eta, sigma_y^2)} if continuous.
+#'    The uptake effect \eqn{\tau_G(\mathbf{x})}{tau_G(x)} varies with the
+#'    covariates only if `y_wx1` or `y_wx2` is nonzero; by default both are 0.
 #'
 #' The instrument affects the outcome only through uptake, so the exclusion
 #' restriction always holds.
@@ -66,17 +71,31 @@
 #'
 #' | **Block** | **Symbol** | **Dimensions** |
 #' |:--|:--|:--|
-#' | `g_intercept`, `g_x1`, `g_x2` | \eqn{\alpha_g}{alpha_g} | K x K, `nx1` x K x K, `nx2` x K x K |
+#' | `g_intercept`, `g_x1`, `g_x2` | \eqn{\alpha_g}{alpha_g} | K x K, K x K x `nx1`, K x K x `nx2` |
 #' | `g_u` | \eqn{\gamma_g}{gamma_g} | K x K |
 #' | `z_intercept`, `z_x1`, `z_x2` | \eqn{\beta}{beta} | 1, `nx1`, `nx2` |
-#' | `y_intercept`, `y_x1`, `y_x2` | \eqn{\theta_g}{theta_g} | K x K, `nx1` x K x K, `nx2` x K x K |
+#' | `y_intercept`, `y_x1`, `y_x2` | \eqn{\theta_g}{theta_g} | K x K, K x K x `nx1`, K x K x `nx2` |
 #' | `y_u` | \eqn{\delta_g}{delta_g} | K x K |
-#' | `y_w` | \eqn{\tau_g}{tau_g} | K x K |
+#' | `y_w`, `y_wx1`, `y_wx2` | \eqn{\lambda_g}{lambda_g} | K x K, K x K x `nx1`, K x K x `nx2` |
 #'
-#' The K x K part is indexed by W(0), then W(1), both starting at 0. For binary
-#' uptake, `y_w[1, 2]` is therefore the uptake effect for compliers (W(0) = 0,
-#' W(1) = 1). `y_w` is the change per unit of uptake, in log-odds for binary
-#' outcomes and in the mean for continuous outcomes.
+#' Blocks without covariates are K x K matrices indexed `[W(0), W(1)]`. Blocks
+#' with covariates are arrays indexed `[W(0), W(1), covariate index]`: one K x K
+#' matrix per covariate, named after the data columns (`x1_1`, `x1_2`, ...).
+#' Because R indexes from 1, index 1 means uptake level 0. For binary uptake,
+#' `y_w[1, 2]` is therefore the uptake effect for compliers (W(0) = 0,
+#' W(1) = 1) when all covariates are 0, and `y_wx1[1, 2, j]` is how much that
+#' effect changes per unit of the j-th transformed `x1`. The uptake effect is
+#' the change per unit of uptake, in log-odds for binary outcomes and in the
+#' mean for continuous outcomes.
+#'
+#' Some entries of `y_w`, `y_wx1`, and `y_wx2` cannot affect the outcome: those
+#' for never-takers (W(0) = W(1) = 0), whose uptake is always 0, and those for
+#' strata with zero weight, such as defiers by default. These entries are `NA`,
+#' also when you supply values for them. If you give a stratum positive weight
+#' in an existing setup, set its entry in `y_w` first; its entries in `y_wx1`
+#' and `y_wx2` become 0 unless you set them. In strata whose uptake
+#' does not change (W(0) = W(1) > 0, such as always-takers), the uptake effect
+#' only shifts the outcome level, so random or constant `y_w` is 0 there.
 #'
 #' @return A list with one element per argument, with `coefficients` and
 #'   `stratum_weights` filled in. You can edit elements such as `n`, `seed`, or
@@ -202,8 +221,18 @@ ps_sim_data <- function(setup = NULL, ...) {
 
     baseline <- .ps_sim_predictor(h, x2, u, coefficients, "y", w_levels)
     baseline <- baseline[cbind(seq_len(n), g)]
-    mean_y0 <- baseline + coefficients$y_w[g] * w0
-    mean_y1 <- baseline + coefficients$y_w[g] * w1
+    # Uptake effect per subject: y_w plus effect modification by the covariates.
+    # Unused entries are NA; set them to 0 so that NA * 0 does not give NA.
+    effect <- lapply(coefficients[c("y_w", "y_wx1", "y_wx2")], function(b) {
+      b[is.na(b)] <- 0
+      b
+    })
+    k2 <- w_levels * w_levels
+    w_effect <- h %*% t(matrix(effect$y_wx1, nrow = k2, ncol = nx1)) +
+      x2 %*% t(matrix(effect$y_wx2, nrow = k2, ncol = nx2))
+    w_effect <- w_effect[cbind(seq_len(n), g)] + effect$y_w[g]
+    mean_y0 <- baseline + w_effect * w0
+    mean_y1 <- baseline + w_effect * w1
     if (any(!is.finite(c(mean_y0, mean_y1)))) {
       stop("Outcome predictors are nonfinite; reduce coefficient magnitudes.",
            call. = FALSE)
@@ -267,7 +296,7 @@ ps_sim_data <- function(setup = NULL, ...) {
   if (!is.null(setup$seed)) setup$seed <- .ps_sim_integer(setup$seed, "seed", 0)
   setup$stratum_weights <- .ps_sim_support(setup$stratum_weights, setup$w_levels)
   setup$coefficients <- .ps_sim_coefficients(setup$nx1, setup$nx2, setup$w_levels,
-    setup$coefficients, initialize = initialize)
+    setup$coefficients, initialize = initialize, support = setup$stratum_weights)
   setup
 }
 
@@ -307,14 +336,38 @@ ps_sim_data <- function(setup = NULL, ...) {
   force(expr)
 }
 
-.ps_sim_coefficients <- function(nx1, nx2, k, coefficients, initialize) {
+.ps_sim_coefficients <- function(nx1, nx2, k, coefficients, initialize, support) {
+  # Stratum blocks are indexed [W(0), W(1)]; covariate blocks are indexed
+  # [W(0), W(1), covariate], so they print as one K x K matrix per covariate.
   shapes <- list(
-    g_intercept = c(k, k), g_x1 = c(nx1, k, k),
-    g_x2 = c(nx2, k, k), g_u = c(k, k),
+    g_intercept = c(k, k), g_x1 = c(k, k, nx1),
+    g_x2 = c(k, k, nx2), g_u = c(k, k),
     z_intercept = 1L, z_x1 = nx1, z_x2 = nx2,
-    y_intercept = c(k, k), y_x1 = c(nx1, k, k),
-    y_x2 = c(nx2, k, k), y_u = c(k, k), y_w = c(k, k)
+    y_intercept = c(k, k), y_x1 = c(k, k, nx1),
+    y_x2 = c(k, k, nx2), y_u = c(k, k), y_w = c(k, k),
+    # Added last so that random draws of the other blocks are unchanged.
+    y_wx1 = c(k, k, nx1), y_wx2 = c(k, k, nx2)
   )
+  levels <- as.character(seq_len(k) - 1L)
+  axes <- function(name) {
+    shape <- shapes[[name]]
+    out <- list(W0 = levels, W1 = levels)
+    if (length(shape) == 3L) {
+      prefix <- if (endsWith(name, "x1")) "x1_" else "x2_"
+      out$covariate <- if (shape[3]) paste0(prefix, seq_len(shape[3])) else character(0)
+    }
+    out
+  }
+  # Effect modifiers are 0 unless supplied.
+  zero_default <- c("y_wx1", "y_wx2")
+  # The uptake effect cannot affect the outcome of never-takers (uptake always 0)
+  # or of strata with zero weight, so those entries are NA. In strata whose
+  # uptake does not change, it only shifts the outcome level, so it defaults to 0.
+  effect_blocks <- c("y_w", "y_wx1", "y_wx2")
+  stratum_w0 <- (seq_len(k * k) - 1L) %% k
+  stratum_w1 <- (seq_len(k * k) - 1L) %/% k
+  unused <- (stratum_w0 == 0L & stratum_w1 == 0L) | as.vector(support) == 0
+  level_only <- stratum_w0 == stratum_w1 & stratum_w0 > 0L
   supplied <- is.list(coefficients) && !is.data.frame(coefficients)
   random <- identical(coefficients, "random")
   constant <- is.numeric(coefficients) && length(coefficients) == 1L &&
@@ -341,6 +394,27 @@ ps_sim_data <- function(setup = NULL, ...) {
       } else {
         identical(dim(value), as.integer(shape))
       }
+      axis_names <- names(dimnames(value))
+      if (length(shape) == 3L && "covariate" %in% axis_names &&
+          !identical(axis_names[3], "covariate")) {
+        stop("coefficients$", name, " uses the old layout [covariate, W(0), W(1)]. ",
+             "Covariate blocks are now indexed [W(0), W(1), covariate]. ",
+             "Create a new setup with ps_sim_setup().", call. = FALSE)
+      }
+      if (name %in% effect_blocks && is.numeric(value) && valid_shape) {
+        # One row per stratum, one column per covariate.
+        cells <- matrix(value, nrow = k * k)
+        # Effect modifiers default to 0, so NA is only an error in y_w.
+        missing_cell <- if (name == "y_w") is.na(cells) else FALSE
+        bad <- which(!unused & rowSums(!is.finite(cells) & (!is.na(cells) | missing_cell)) > 0)
+        if (length(bad)) {
+          stop("coefficients$", name, " must be finite for strata that can occur. ",
+               "Set a value for stratum ",
+               paste0("(", stratum_w0[bad], ",", stratum_w1[bad], ")", collapse = ", "),
+               ".", call. = FALSE)
+        }
+        next
+      }
       if (!is.numeric(value) || any(!is.finite(value)) || !valid_shape) {
         stop("coefficients$", name, " must be finite numeric with ",
              if (length(shape) == 1L) "length " else "dimensions ",
@@ -351,22 +425,42 @@ ps_sim_data <- function(setup = NULL, ...) {
     if (length(missing)) {
       if (!initialize) {
         stop("Missing coefficient blocks in setup: ", paste(missing, collapse = ", "),
-             call. = FALSE)
+             ". Create a new setup with ps_sim_setup().", call. = FALSE)
       }
-      warning("Missing coefficient blocks: ", paste(missing, collapse = ", "),
-              ". Drawing them from N(0, 1).", call. = FALSE)
+      drawn <- setdiff(missing, zero_default)
+      if (length(drawn)) {
+        warning("Missing coefficient blocks: ", paste(drawn, collapse = ", "),
+                ". Drawing them from N(0, 1).", call. = FALSE)
+      }
     }
   }
   out <- lapply(names(shapes), function(name) {
-    if (supplied && name %in% names(coefficients)) return(coefficients[[name]])
     shape <- shapes[[name]]
-    value <- if (constant) rep(as.numeric(coefficients), prod(shape)) else
-      stats::rnorm(prod(shape))
-    if (length(shape) == 1L) return(value)
-    levels <- as.character(seq_len(k) - 1L)
-    axes <- list(W0 = levels, W1 = levels)
-    if (length(shape) == 3L) axes <- c(list(covariate = NULL), axes)
-    array(value, dim = shape, dimnames = axes)
+    if (supplied && name %in% names(coefficients)) {
+      value <- coefficients[[name]]
+      if (length(shape) == 1L) return(value)
+      if (is.null(dimnames(value))) dimnames(value) <- axes(name)
+    } else {
+      value <- if (name %in% zero_default) numeric(prod(shape)) else
+        if (constant) rep(as.numeric(coefficients), prod(shape)) else
+        stats::rnorm(prod(shape))
+      if (length(shape) == 1L) return(value)
+      if (length(shape) == 3L) {
+        # Fill in the earlier [covariate, W(0), W(1)] order, then reorder, so a
+        # seed gives the same coefficients as before the layout change.
+        value <- aperm(array(value, dim = shape[c(3, 1, 2)]), c(2, 3, 1))
+      }
+      value <- array(value, dim = shape, dimnames = axes(name))
+      if (name == "y_w") value[level_only] <- 0
+    }
+    if (name %in% effect_blocks) {
+      # One row per stratum, one column per covariate.
+      cells <- matrix(value, nrow = k * k)
+      if (name != "y_w") cells[is.na(cells)] <- 0
+      cells[unused, ] <- NA_real_
+      value <- array(cells, dim = dim(value), dimnames = dimnames(value))
+    }
+    value
   })
   stats::setNames(out, names(shapes))
 }
@@ -390,8 +484,9 @@ ps_sim_data <- function(setup = NULL, ...) {
 
 .ps_sim_predictor <- function(h, x2, u, coefficients, prefix, k) {
   block <- function(suffix) coefficients[[paste0(prefix, "_", suffix)]]
-  score <- h %*% matrix(block("x1"), nrow = ncol(h), ncol = k * k) +
-    x2 %*% matrix(block("x2"), nrow = ncol(x2), ncol = k * k) +
+  # Covariate blocks are [W(0), W(1), covariate]: reshape to covariate x stratum.
+  score <- h %*% t(matrix(block("x1"), nrow = k * k, ncol = ncol(h))) +
+    x2 %*% t(matrix(block("x2"), nrow = k * k, ncol = ncol(x2))) +
     outer(u, as.vector(block("u")))
   score <- sweep(score, 2L, as.vector(block("intercept")), "+")
   if (any(!is.finite(score))) {
