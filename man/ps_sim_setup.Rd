@@ -78,8 +78,8 @@ from the same model.
 }
 \section{Model}{
 
-Each subject is generated independently in four steps. Below,
-\eqn{\tilde X}{X} is the vector of an intercept, the transformed \code{x1}, and
+Each subject is generated independently in five steps. Below,
+\eqn{\mathbf{x}}{x} is the vector of an intercept, the transformed \code{x1}, and
 \code{x2}, and \eqn{\mathrm{expit}(t) = 1 / (1 + e^{-t})}{expit(t) = 1 / (1 + exp(-t))}.
 \enumerate{
 \item \strong{Covariates.} Draw \code{x1} from normal distributions, \code{x2} from Bernoulli
@@ -88,12 +88,14 @@ all independent.
 \item \strong{Principal stratum.} Draw \eqn{G = (W(0), W(1))}, the uptake under
 \eqn{Z = 0} and \eqn{Z = 1}. Stratum \eqn{g} has weight \eqn{s_g} from
 \code{stratum_weights}:
-\deqn{P(G = g \mid X, U) \propto s_g \exp(\tilde X^\top \alpha_g + \gamma_g U)}{P(G = g | X, U) is proportional to s_g * exp(X'alpha_g + gamma_g * U)}
-\item \strong{Instrument and uptake.} Draw \eqn{Z} from the observed covariates only,
-then set the observed uptake to \eqn{W = W(Z)}:
-\deqn{P(Z = 1 \mid X) = \mathrm{expit}(\tilde X^\top \beta)}{P(Z = 1 | X) = expit(X'beta)}
+\deqn{P(G = g \mid \mathbf{x}, U) \propto s_g \exp(\mathbf{x}^\top \alpha_g + \gamma_g U)}{P(G = g | x, U) is proportional to s_g * exp(x'alpha_g + gamma_g * U)}
+\item \strong{Instrument.} Draw \eqn{Z} from the observed covariates only:
+\deqn{P(Z = 1 \mid \mathbf{x}) = \mathrm{expit}(\mathbf{x}^\top \beta)}{P(Z = 1 | x) = expit(x'beta)}
+\item \strong{Uptake.} Set the observed uptake to the potential uptake under the
+assigned instrument:
+\deqn{W = W(Z) = (1 - Z) W(0) + Z W(1)}{W = W(Z) = (1 - Z) * W(0) + Z * W(1)}
 \item \strong{Outcome.} Compute the score
-\deqn{\eta = \tilde X^\top \theta_G + \delta_G U + \tau_G W}{eta = X'theta_G + delta_G * U + tau_G * W}
+\deqn{\eta = \mathbf{x}^\top \theta_G + \delta_G U + \tau_G W}{eta = x'theta_G + delta_G * U + tau_G * W}
 and draw \eqn{Y} from \eqn{\mathrm{Bernoulli}(\mathrm{expit}(\eta))}{Bernoulli(expit(eta))}
 if binary, or from \eqn{N(\eta, \sigma_y^2)}{N(eta, sigma_y^2)} if continuous.
 }

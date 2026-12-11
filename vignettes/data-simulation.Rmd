@@ -26,61 +26,51 @@ For a quick dataset, `ps_sim_data()` is all you need.
 
 # Data generating mechanism
 
-Each subject has an instrument $Z$ (0 or 1), an uptake $W$, and an outcome $Y$. The data are generated in four steps.
+Each subject has an instrument $Z$ (0 or 1), an uptake $W$, and an outcome $Y$. The data are generated in five steps.
 
-**1. Covariates.** Draw continuous covariates $X_1$, binary covariates $X_2$, and an unmeasured variable $U$:
+**1. Covariates.** The data simulation function allows for simulations based on a number of continuous and binary covariates, explained further below. The default general set up uses a continuous covariate $X_1$, a binary covariate $X_2$, and an unmeasured variable $U$:
 
 $$
 X_1 \sim N(\mu, \sigma^2), \qquad X_2 \sim \mathrm{Bernoulli}(p), \qquad U \sim N(0, 1)
 $$
 
-To introduce non-linear effects, transform $X_1$ with a custom function $f$ to generate
-
-$$
-X_1'=f(X_1)
-$$
-
-For notation simplicity, we denote $\tilde X=(\mathbf 1,X_1',X_2)$ as the covariate matrix, which combines the intercept, transformed continuous covariates and binary covariates.
-
-TODO: explain that just having one X1 and one X2 is the default. refer to more complex settings for information on how to constuct an X matrix with more covariates.
-
-**REPLY**: Here I am discussing the most general setup. In basic usage section, I mentioned the default number of X1 and X2s and discussed how to generate more complex setttings. If you decides to mention it here, use the following statement:
-
-The number of $X_1$ and $X_2$ are default to one, which can be changed in the function.
+For each subject, the covariates that enter the models are collected in the vector $\mathbf{x} = (1, f(X_1), X_2)^\top$: an intercept, the continuous covariate after a transformation $f$, and the binary covariate. By default $f$ is the identity, so $f(X_1) = X_1$; see [Nonlinear covariate effects](#nonlinear-covariate-effects) for other choices. Stacking $\mathbf{x}^\top$ for all subjects gives the covariate matrix, with one row per subject.
 
 **2. Principal stratum.** Draw $G = (W(0), W(1))$, the uptake a subject would have under $Z = 0$ and under $Z = 1$. The weight $s_g$ makes stratum $g$ more or less common, and $s_g = 0$ removes it:
 
 $$
-P(G = g \mid X, U) \propto s_g \exp(\tilde X^\top \alpha_g + \gamma_g U).
+P(G = g \mid \mathbf{x}, U) \propto s_g \exp(\mathbf{x}^\top \alpha_g + \gamma_g U).
 $$
 
 With binary uptake, the strata are never-takers $(0,0)$, compliers $(0,1)$, always-takers $(1,1)$, and defiers $(1,0)$. Defiers are excluded by default with $s_{(1,0)}=0.$
 
-TODO minor: in terms of notation, do we use g = (nt, at, co), from paper, or the (0,1) type notation you use here? just try to be consistent as much as possible.
-
-**REPLY**: Here I am discussing the most general case that can extend to ordinal uptake and also defiers. I believe the (0, 1) notation is better here for best consistency in the simulation module internally. When discussing the fitting process, we can use nt, at, co notation as never takers are excluded by assumption.
-
-**3. Instrument and uptake.** Draw $Z$ from the observed covariates. The observed uptake is the one that matches $Z$:
+**3. Instrument.** Assignment of the instrument $Z$ depends on covariates:
 
 $$
-P(Z = 1 \mid X) = \mathrm{expit}(\tilde X^\top \beta)
+P(Z = 1 \mid \mathbf{x}) = \mathrm{expit}(\mathbf{x}^\top \beta)
 $$
 
-where $\mathrm{expit}(t) = 1 / (1 + e^{-t})$. $W$ is then calculated based on $Z$ and stratum $G$.
+where $\mathrm{expit}(t) = 1 / (1 + e^{-t})$.
 
-**4. Outcome.** Draw $Y$ given the covariates, the stratum, and the uptake:
+**4. Uptake.** After sampling $Z$ and $G$, the observed uptake $W$ is the potential uptake under the assigned instrument:
 
 $$
-P(Y = 1 \mid X, U, G, W) = \mathrm{expit}(\tilde X^\top \theta_G + \delta_G U + \tau_G W)
+W = W(Z) = (1 - Z)\,W(0) + Z\,W(1).
+$$
+
+**5. Outcome.** Draw $Y$ given the covariates, the stratum, and the uptake:
+
+$$
+P(Y = 1 \mid \mathbf{x}, U, G, W) = \mathrm{expit}(\mathbf{x}^\top \theta_G + \delta_G U + \tau_G W)
 $$
 
 Here $\tau_G$ is the effect of uptake in stratum $G$, on the log-odds scale.
 
-With `y_type = "continuous"`, $Y$ is instead normal, with the expression inside $\mathrm{expit}$ as its mean. The standard deviation is supplied as a parameter default to 1.
+With `y_type = "continuous"`, $Y$ is instead normal, with the expression inside $\mathrm{expit}$ as its mean. The standard deviation is supplied as a parameter that defaults to 1.
 
 # Basic usage
 
-By default, `ps_sim_data()` generates 100 subjects with one continuous covariate, one binary covariate, binary uptake, and a binary outcome. There is no non-linearity effect and all coefficients are drawn at random from $N(0, 1)$.
+By default, `ps_sim_data()` generates 100 subjects with one continuous covariate, one binary covariate, binary uptake, and a binary outcome. $X_1$ enters linearly, and all coefficients are drawn at random from $N(0, 1)$. Because the stratum coefficients are random too, the share of each stratum varies a lot between setups, and the share of compliers can be small. Check it with `table(sim$alldata$G)` before using a dataset.
 
 ```{r}
 library(princeBART)
@@ -104,13 +94,13 @@ head(sim$alldata)
 The following table describes the additional variables:
 
 | Column               | Meaning                                            |
-|:-----------------------|:-----------------------------------------------|
+|:------------------------|:----------------------------------------------|
 | `x1_t_1`             | `x1_1` after transformation (unchanged by default) |
 | `G`                  | Principal stratum, written as `(W0,W1)`            |
 | `U`                  | Unmeasured confounder                              |
 | `W0`, `W1`           | Uptake under $Z = 0$ and $Z = 1$                   |
-| `propensity`         | $P(Z = 1 \mid X)$                                  |
-| `mean_y0`, `mean_y1` | Expected outcome under $Z = 0$ and $Z = 1$         |
+| `propensity`         | $P(Z = 1 \mid \mathbf{x})$                         |
+| `mean_y0`, `mean_y1` | Expected outcome under $Z = 0$ and $Z = 1$, given $X$, $U$ and $G$ (probabilities for binary outcomes) |
 
 `setup` stores the settings and coefficients, so that they can be reused.
 
@@ -118,28 +108,54 @@ The following table describes the additional variables:
 names(sim$setup)
 ```
 
+## Reuse and edit a setup
+
+Every simulation returns its setup. Pass it back to `ps_sim_data()` to get new data with the same coefficients.
+
+```{r}
+setup_new <- sim$setup
+sim_new <- ps_sim_data(setup = setup_new)
+head(sim_new$data)
+```
+
+You can also create the setup first and use it as often as you like. Without a seed, each run gives different data from the same model.
+
+```{r}
+setup <- ps_sim_setup(n = 500)
+run1 <- ps_sim_data(setup)
+run2 <- ps_sim_data(setup)
+c(mean(run1$data$Y), mean(run2$data$Y))
+```
+
+Two kinds of randomness are involved. The coefficients are drawn once, from R's global random number stream, when `ps_sim_setup()` is called, so use `set.seed()` before it to reproduce them. The `seed` argument only controls the data that `ps_sim_data()` draws. If the setup has a fixed seed, every run gives the same data until you change it:
+
+```{r}
+set.seed(10)                                   # fixes the random coefficients
+setup_seed <- ps_sim_setup(n = 500, seed = 1)  # fixes the data
+run_a <- ps_sim_data(setup_seed)
+run_b <- ps_sim_data(setup_seed)
+identical(run_a$data, run_b$data)
+
+setup_seed$seed <- 2
+run_c <- ps_sim_data(setup_seed)
+identical(run_a$data, run_c$data)
+```
+
 # More complex settings
 
 ## Nonlinear covariate effects
 
-Use `x1_transform` to define the transformation function $f$. Only $X_1$ not $X_1'$ is observed in `data`, so the model has to learn the curve itself. `alldata` contains both $X_1$ and $X_1'$, showing the transformation:
+To introduce non-linear effects, we can transform $X_1$ with a custom function $f$ to generate
+
+$$
+X_1'=f(X_1).
+$$
+
+Use argument `x1_transform` to define the transformation function $f$. Note that $X_1$, not $X_1'$, is observed in `data`, so the model has to learn the curve. `alldata` contains both $X_1$ and $X_1'$, showing the transformation:
 
 ```{r}
 sim_sin <- ps_sim_data(x1_transform = sin)
 head(sim_sin$alldata[, c("x1_1", "x1_t_1")])
-```
-
-## Ordinal uptake
-
-TODO: given that we haven't focused on ordinal W yet, what about mentioning this here but noting that this functionality is not yet fully tested?
-
-**REPLY**: The above setting and equations apply to more than 2 levels of $W$. The simulation module does not need extensive testing as it is within the same framework. I agree we haven't used it yet, but if we were to use it someday, it will be the same here. You can delete this section and I can add it back once we move to ordinal uptake.
-
-Use `w_levels` to set the number of uptake levels. With four levels, $W$ takes the values 0 to 3. By default, ordinal uptake can only stay the same or decrease under $Z = 1$, so $W(1) \le W(0)$, as `prince_BART()` assumes. The following code shows the number of people in each stratum with 100 subjects.
-
-```{r}
-sim_ordinal <- ps_sim_data(w_levels = 4)
-table(W0 = sim_ordinal$alldata$W0, W1 = sim_ordinal$alldata$W1)
 ```
 
 ## Several covariates with different distributions
@@ -155,51 +171,15 @@ sim_covariates <- ps_sim_data(
 head(sim_covariates$data)
 ```
 
-## Allowing defiers
 
-`stratum_weights` has the same layout: $W(0)$ in rows and $W(1)$ in columns. Defiers are in row 2, column 1, where the default weight is 0. A positive weight adds them. Note that the weights are relative, and the final shares also depend on the coefficients. The following shows the number of subjects in each stratum.
 
-```{r}
-weights <- matrix(c(1, 1,
-                    0.3, 1), nrow = 2, byrow = TRUE)
-sim_defiers <- ps_sim_data(n = 1000, stratum_weights = weights)
-table(sim_defiers$alldata$G)
-```
+## Fixing coefficients
 
-`prince_BART()` assumes that there are no defiers, so data like these show what happens when that assumption fails.
+*Implementation note: we may update how coefficients are stored to make it easier to see how to update what parameter.*
 
-# Reuse and edit previous setup
+By default, all coefficients are randomly drawn from $N(0,1)$. If you want to fix a coefficient, the easiest way is to specify a setup and then edit it. A setup is a list, so you can change its values directly. Coefficients that differ by stratum are stored as $K \times K$ matrices, where $K$ is the number of uptake levels (`w_levels`). Rows are $W(0)$ and columns are $W(1)$, and because R indexes from 1, index 1 means uptake level 0. For binary uptake, `[1, 1]` is the never-takers $(0,0)$, `[1, 2]` the compliers $(0,1)$, `[2, 1]` the defiers $(1,0)$, and `[2, 2]` the always-takers $(1,1)$. Blocks for covariates, such as `y_x1`, have an extra first dimension with one slice per covariate.
 
-## Reuse the setup of an earlier simulation
-
-Every simulation returns its setup. Pass it back to `ps_sim_data()` to get new data with the same coefficients.
-
-```{r}
-setup_new <- sim$setup
-sim_new <- ps_sim_data(setup = setup_new)
-head(sim_new$data)
-```
-
-## Create one setup for multiple runs
-
-You can also create the setup first and use it as often as you like. Without a seed, each run gives different data from the same model.
-
-```{r}
-setup <- ps_sim_setup(n = 500)
-run1 <- ps_sim_data(setup)
-run2 <- ps_sim_data(setup)
-c(mean(run1$data$Y), mean(run2$data$Y))
-```
-
-If the setup has a fixed seed, every run gives the same data until you change it.
-
-# Fixing coefficients
-
-TODO main: how the coefficients are stored and how to assign/update them seems non ideal in terms of user-friendliness/making this function easy to understand and work with. Why not have the set up be a tibble with parameters names instead? then some help functions can go back and forth between the coeff tibble and say a matrix like the current y_w.
-
-**REPLY**: Reorganized the sections and re-wrote. I agree this section needs improvement. My idea on fixing the parameters is to let a user define a setup using `ps_sim_setup` and change the coefficient they want from the existing setup. Because there are too many coefficients, a tibble or list will both be very hard to use. (You need to know the name of the parameter like "beta_x_1_1" which is not practical for first-time users) I think it is better to put this section in the next section "Reuse and edit previous setup" as a shortcut to the setup-change approach.
-
-By default, all coefficients are randomly drawn from $N(0,1)$. If you want to fix a coefficient, the easiest way is to specify a setup and then edit it. A setup is a list, so you can change its values directly. Here we set the complier effect (on the log odds scale) to $-1$.
+Here we set the complier effect, `y_w[1, 2]`, to $-1$ on the log odds scale.
 
 ```{r}
 setup <- ps_sim_setup(n = 1000)
@@ -208,15 +188,16 @@ setup_edited$coefficients$y_w[1, 2] <- -1
 run3 <- ps_sim_data(setup_edited)
 ```
 
-Transform the data back to the log odds scale shows a clear effect of $-1$:
+To confirm that the edit went into the complier cell, compare the compliers' true expected outcomes on the log odds scale. This is a check of the setup, not an estimate: within a stratum the two log odds differ only by the uptake term, so every complier shows exactly $-1$.
 
 ```{r}
-alldata_co = run3$alldata[run3$alldata$G=="(0,1)",]
-logit <- function(x){log(x/(1-x))}
-mean(logit(alldata_co$mean_y1)-logit(alldata_co$mean_y0))
+alldata_co <- run3$alldata[run3$alldata$G == "(0,1)", ]
+logit <- function(x) log(x / (1 - x))
+range(logit(alldata_co$mean_y1) - logit(alldata_co$mean_y0))
 ```
 
-You may also supply the coefficients directly to `ps_sim_data`. `prince_BART` will throw a warning reminding you that the remaining coefficients are still random:
+
+You may also supply the coefficients directly to `ps_sim_data`. `ps_sim_data()` will throw a warning reminding you that the remaining coefficients are still random:
 
 ```{r}
 
@@ -224,7 +205,7 @@ effect <- matrix(c(0, 1,
                    0, 0), nrow = 2, byrow = TRUE)
 run4 <- ps_sim_data(n = 1000, coefficients = list(y_w = effect))
 
-alldata_co = run4$alldata[run4$alldata$G=="(0,1)",]
+alldata_co <- run4$alldata[run4$alldata$G=="(0,1)",]
 mean(logit(alldata_co$mean_y1)-logit(alldata_co$mean_y0))
 ```
 
@@ -238,3 +219,29 @@ ps_sim_data(setup_broken)
 ```
 
 `?ps_sim_setup` lists all coefficient blocks and their dimensions.
+
+
+## Allowing defiers
+
+`stratum_weights` uses the same $K \times K$ layout as the coefficients: $W(0)$ in rows and $W(1)$ in columns. Defiers are in row 2, column 1, where the default weight is 0. A positive weight adds them. Note that the weights are relative, and the final shares also depend on the coefficients. The following shows the number of subjects in each stratum.
+
+```{r}
+weights <- matrix(c(1, 1,
+                    0.3, 1), nrow = 2, byrow = TRUE)
+sim_defiers <- ps_sim_data(n = 1000, stratum_weights = weights)
+table(sim_defiers$alldata$G)
+```
+
+`prince_BART()` assumes that there are no defiers, so data like these show what happens when that assumption fails.
+
+## Ordinal uptake
+
+*Implementation note: As of Dec 2026, we have not yet used this data simulation option.*
+
+Use `w_levels` to set the number of uptake levels. With four levels, $W$ takes the values 0 to 3. By default, ordinal uptake can only stay the same or decrease under $Z = 1$, so $W(1) \le W(0)$, as `prince_BART()` assumes. The following code shows the number of people in each stratum with 100 subjects.
+
+```{r}
+sim_ordinal <- ps_sim_data(w_levels = 4)
+table(W0 = sim_ordinal$alldata$W0, W1 = sim_ordinal$alldata$W1)
+```
+
