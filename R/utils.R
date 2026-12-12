@@ -185,15 +185,15 @@ dbarts_binary <- function(
   # KEY FIX: Enhanced binary detection that handles edge cases
 
   # Original dbarts only checks:
-  #' length(uniqueResponses) == 2 && all(sort(uniqueResponses) == c(0, 1))
-  #' We add: length(uniqueResponses) == 1 && 
-  #' all(uniqueResponses == 0 | uniqueResponses == 1)
+  # length(uniqueResponses) == 2 && all(sort(uniqueResponses) == c(0, 1))
+  # We add: length(uniqueResponses) == 1 && 
+  # all(uniqueResponses == 0 | uniqueResponses == 1)
   uniqueResponses <- unique(data@y)
   if (length(uniqueResponses) == 2 && all(sort(uniqueResponses) == c(0, 1))) {
     control@binary <- TRUE
   }
   # Edge case: stratum has only 0s or only 1s
-  #'(can happen in principal stratification)
+  # (can happen in principal stratification)
   if (length(uniqueResponses) == 1 &&
         all(uniqueResponses == 0 | uniqueResponses == 1)) {
     control@binary <- TRUE
