@@ -275,9 +275,12 @@ resolve_and_validate_uptake <- function(W, uptake_type) {
 #' library(future)
 #' plan(multisession, workers = 4)
 #'
+#' set.seed(1)
+#' sim <- ps_sim_data(n = 500, seed = 1)
+#'
 #' fit <- prince_BART(
-#'   Y ~ X1 + X2 + X3 | Z | W,
-#'   data = mydata,
+#'   Y ~ x1_1 + x2_1 | Z | W,
+#'   data = sim$data,
 #'   uptake_type = "auto",
 #'   n_chains = 4,
 #'   n_warmup = 1000,

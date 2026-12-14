@@ -9,3 +9,8 @@ analyses/misc.rmd
 /doc
 .Rproj.user
 *.Rhistory
+
+# Files generated when building vignettes
+vignettes/*.html
+vignettes/*.R
+vignettes/*_files/
