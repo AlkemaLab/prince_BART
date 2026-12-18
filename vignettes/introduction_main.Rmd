@@ -1,0 +1,328 @@
+---
+title: "Introduction to princeBART"
+author: "princeBART authors"
+date: "`r as.Date(file.mtime(knitr::current_input()))`"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Introduction to princeBART}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE, comment = "#>",
+  fig.width = 8, fig.height = 5, out.width = "100%"
+)
+```
+
+## Overview
+
+In a randomized study, some people take treatment only when assigned to
+it. How much does treatment change the probability of an outcome for
+these **compliers**? princeBART combines principal stratification with
+Bayesian additive regression trees (BART) to estimate this effect.
+
+We first compare the estimated average effect with a simulation reference
+and two-stage least squares (2SLS). We then simulate two groups with
+opposite treatment effects and check whether the model recovers the groups.
+
+## Setup and assumptions
+
+The method also applies when assignment depends on observed covariates.
+In this example we observe four types of variables.
+
+- **Z**: Binary instrument (e.g., randomized assignment, geographic
+  variation, policy change)
+- **W**: Binary treatment uptake
+- **Y**: Binary outcome
+- **X**: Covariates
+
+The fitter requires a binary outcome. For ordinal treatment uptake, see
+`vignette("ordinal", package = "princeBART")`.
+
+Let $W(z)$ denote uptake under assignment $z$. With binary uptake,
+monotonicity rules out defiers, who would take treatment only under
+$Z=0$. This leaves three principal strata.
+
+| Stratum       | W(0) | W(1) |
+|---------------|------|------|
+| Compliers     | 0    | 1    |
+| Never-takers  | 0    | 0    |
+| Always-takers | 1    | 1    |
+
+The identifying assumptions are:
+
+1.  **Conditional randomization:** assignment is independent of
+    potential outcomes and uptake given X.
+2.  **Exclusion:** Z affects Y only through received treatment W.
+3.  **Monotonicity:** $W(1) \geq W(0)$ in the binary model.
+4.  **Overlap and relevance:** both assignment arms are possible given
+    X, and assignment changes uptake for some units.
+
+Writing Y(w) for the potential outcome under received treatment w, the
+conditional complier effect is
+
+$$
+\mathrm{CATE}_C(x)
+= E[Y(1)-Y(0)\mid W(0)=0,\ W(1)=1,\ X=x].
+$$
+
+For binary outcomes, this is a difference in outcome probabilities.
+Averaging it over the covariate distribution of compliers gives the
+complier average causal effect (CACE), also called the local average
+treatment effect (LATE).
+
+## Example using simulated data
+
+We use `ps_sim_data()` to generate a study with 800 people. The simulator
+draws each person's stratum $G=(W(0),W(1))$, assignment $Z$, uptake $W$,
+and outcome $Y$ using the following default model.
+
+$$
+\begin{aligned}
+P(G=g\mid X,U)
+&\propto \exp(\widetilde X^\top\alpha_g+\gamma_g U),
+\quad g\in\{(0,0),(0,1),(1,1)\},\\
+Z\mid X &\sim \mathrm{Bernoulli}\{\operatorname{expit}(\widetilde X^\top\beta)\},\\
+W &=(1-Z)W(0)+ZW(1),\\
+Y\mid X,U,G,W &\sim \mathrm{Bernoulli}\{
+\operatorname{expit}(\widetilde X^\top\theta_G+\delta_G U+\tau_G W)\},
+\end{aligned}
+$$
+
+Here $\widetilde X = (1, X_1, X_2)$, $X_1$ and the unobserved variable $U$
+are independent $N(0,1)$ variables, $X_2$ is an independent Bernoulli(0.5)
+variable, and $\operatorname{expit}(t) = 1/(1+\exp(-t))$.
+The coefficient $\tau_G$ gives the effect of uptake on the log-odds scale.
+Even when this coefficient is constant within a stratum, the change in
+outcome probability can vary with baseline risk.
+
+Two seeds make the example reproducible. `set.seed(1)` fixes the random
+coefficients drawn when the setup is created. The `seed` argument controls
+the observations drawn from that setup.
+
+```{r simulate-data}
+library(princeBART)
+
+set.seed(1)
+simdata <- ps_sim_data(n = 800, seed = 11)
+```
+
+The simulator returns three components.
+
+- `data`: observed covariates, Z, W, and Y.
+- `alldata`: also includes transformed covariates, the true stratum G,
+  unobserved U, potential uptake W0/W1, assignment propensity, and
+  conditional outcome means `mean_y0`/`mean_y1` under Z = 0/1.
+- `setup`: all settings, fixed coefficients, and the stratum weight
+  matrix. Its rows index W(0) and columns index W(1). Zeros exclude strata.
+
+The model uses only the observed data. The columns `x1_1` and `x2_1`
+contain the continuous and binary covariates.
+
+```{r simulation-obsdata}
+head(simdata$data, 5)
+```
+
+For the same five people, the simulation also reveals which stratum they
+belong to and their expected outcomes under each assignment.
+
+```{r simulation-truth-output}
+head(simdata$alldata[c("G", "U", "W0", "W1", "propensity",
+                      "mean_y0", "mean_y1")], 5)
+```
+
+Only compliers change uptake when assignment changes. For everyone else,
+`mean_y0` and `mean_y1` coincide because assignment affects the outcome
+only through uptake. For more simulation options, see
+`vignette("data-simulation", package = "princeBART")`.
+
+## Basic usage
+
+### Formula interface
+
+In the formula `Y ~ covariates | Z | W`, the instrument comes before
+treatment uptake. We set a separate seed for the four MCMC chains.
+
+```{r formula-usage}
+set.seed(12)
+fit <- prince_BART(
+  Y ~ x1_1 + x2_1 | Z | W,
+  data = simdata$data,
+  n_chains = 4, n_warmup = 500, n_samples = 1000
+)
+```
+
+## Extracting treatment effects
+
+The default **mixed average effect** weights each person's conditional
+complier effect by their probability of being a complier. `summary()`
+reports uncertainty for the stratum proportions and effects. `coef()`
+returns the posterior means.
+
+```{r estimands}
+print(fit)
+summary(fit)
+coef(fit)
+```
+
+Use `summary(fit, treated_only = TRUE)` for treated compliers or
+`summary(fit, type = "sample")` for sample effects based on imputed
+principal strata and outcomes.
+
+## Comparing estimates with the simulation reference
+
+In a real study, we observe only one uptake value per person. Here we
+know both potential uptake values, so we can identify the simulated
+compliers directly. For these people, changing assignment also changes
+uptake from 0 to 1. We average their differences in outcome probabilities.
+
+```{r complier-ground-truth}
+truth <- simdata$alldata
+is_complier <- truth$W0 == 0 & truth$W1 == 1
+simulation_reference <- mean((truth$mean_y1 - truth$mean_y0)[is_complier])
+```
+
+For a 95% credible interval, we compute the mixed effect at each posterior
+draw. The complier probability is one minus the probabilities of being an
+always-taker or a never-taker.
+
+```{r mixed-effect-draws}
+bart_draws <- unlist(lapply(fit$chains, function(chain) {
+  p_c <- 1 - chain$p_a - chain$p_n
+  rowSums(p_c * (chain$m_y1c - chain$m_y0c)) / rowSums(p_c)
+}), use.names = FALSE)
+bart_ci <- quantile(bart_draws, c(0.025, 0.975), names = FALSE)
+```
+
+For comparison, we fit 2SLS with the same covariates on both sides of
+the instrumental variables formula. We use HC1 robust standard errors
+and a normal approximation for the 95% confidence interval.
+
+```{r effect-comparison}
+fit_2sls <- ivreg::ivreg(Y ~ W + x1_1 + x2_1 | Z + x1_1 + x2_1,
+                        data = simdata$data)
+tsls_estimate <- unname(coef(fit_2sls)["W"])
+tsls_se <- sqrt(sandwich::vcovHC(fit_2sls, type = "HC1")["W", "W"])
+tsls_ci <- tsls_estimate + qnorm(c(0.025, 0.975)) * tsls_se
+
+comparison <- data.frame(
+  Method = c("Simulation reference", "princeBART: mixed complier effect", "2SLS"),
+  Estimate = c(simulation_reference, mean(bart_draws), tsls_estimate),
+  Lower = c(NA, bart_ci[1], tsls_ci[1]),
+  Upper = c(NA, bart_ci[2], tsls_ci[2]),
+  Interval = c("Reference", "95% credible", "95% confidence")
+)
+knitr::kable(comparison, digits = 3)
+```
+
+All three values are probability differences. The reference uses the
+actual compliers in this sample, while princeBART averages over uncertainty
+about who complies. When effects vary, 2SLS can weight them differently.
+Its confidence interval also relies on an adequately strong instrument.
+
+## Segment heterogeneity
+
+An average effect can hide groups with opposite responses. In a second
+study, we let the binary covariate $X_2$ modify the effect of uptake for
+compliers. Each of the 1,200 people has a 50% chance of having $X_2=1$.
+We give the complier stratum extra weight so both groups have enough
+compliers to study.
+
+The cell `[1, 2]` selects compliers, whose uptake changes from 0 to 1.
+We set their log-odds effect to $-3$ when $X_2=0$. The interaction
+`y_wx2[1, 2, 1]` adds 6 when the first binary covariate is 1, giving
+an effect of $+3$. The change in outcome probability also depends on
+baseline risk.
+
+```{r heterogeneity-data}
+set.seed(100)
+setup_het <- ps_sim_setup(
+  n = 1200, x1_sd = sqrt(0.5), x2_p = 0.5, seed = 101,
+  stratum_weights = matrix(c(1, 0, 8, 1), 2, 2)
+)
+setup_het$coefficients$y_w[1, 2] <- -3
+setup_het$coefficients$y_wx2[1, 2, 1] <- 6
+sim_het <- ps_sim_data(setup_het)
+```
+
+To approximate the population effect in each group, we reuse the same
+coefficients in a larger, independent simulation. We average the change
+in outcome probability among compliers separately for each value of $X_2$.
+
+```{r heterogeneity-truth}
+setup_ref <- setup_het
+setup_ref$n <- 200000
+setup_ref$seed <- 104
+reference <- ps_sim_data(setup_ref)$alldata
+compliers <- subset(reference, G == "(0,1)")
+segment_truth <- with(compliers, tapply(mean_y1 - mean_y0, x2_1, mean))
+segment_truth
+```
+
+We fit princeBART to the original 1,200 observations and supply the known
+assignment probabilities. The model sees both covariates and learns which
+one distinguishes the groups.
+
+```{r heterogeneity-fit}
+set.seed(103)
+fit_sh <- prince_BART(
+  Y ~ x1_1 + x2_1 | Z | W,
+  data = sim_het$data,
+  propensity = sim_het$alldata$propensity,
+  n_chains = 4, n_warmup = 500, n_samples = 1000,
+  n_trees = 50, keep_trees = TRUE
+)
+```
+
+`segment_heterogeneity()` fits a shallow tree to the estimated conditional
+complier effects. We allow one split. If the tree recovers the two groups,
+each column of the table below will contain observations from only one
+row, and the two rows will fall into different segments.
+
+```{r heterogeneity}
+res <- segment_heterogeneity(
+  fit_sh,
+  rpart_control = rpart::rpart.control(cp = 0, maxdepth = 1),
+  min_compliers_bucket = 100, ci_level = 0.95,
+  plot = TRUE, contrast = TRUE
+)
+
+recovery <- table(X2 = sim_het$data$x2_1, Segment = res$segment_data$segment)
+recovery
+```
+
+We compare each segment's estimate and 95% credible interval with the
+corresponding simulation reference. A segment containing both values of
+$X_2$ has no single matching reference and is marked `NA`.
+
+```{r segment-comparison}
+effects <- res$effects[res$effects$segment != "overall", ]
+x2_group <- apply(recovery, 2, function(counts) {
+  if (sum(counts > 0) == 1) names(counts)[counts > 0] else NA_character_
+})
+group <- unname(x2_group[effects$segment])
+segment_comparison <- data.frame(
+  Segment = effects$segment, X2 = group,
+  Reference = unname(segment_truth[group]),
+  Estimate = effects$mean, Lower = effects$ci_lower, Upper = effects$ci_upper
+)
+segment_comparison$In_interval <- with(segment_comparison,
+                                      Lower <= Reference & Reference <= Upper)
+knitr::kable(segment_comparison, digits = 3)
+res$plot$effect +
+  ggplot2::geom_vline(xintercept = as.numeric(segment_truth), linetype = 2) +
+  ggplot2::labs(caption = "Dashed lines show the two simulated population effects.")
+```
+
+Finally, the contrast summarizes how much larger the estimated effect is
+in the segment with the higher posterior mean. Because we chose the
+segments using these same data, this comparison is exploratory.
+
+```{r heterogeneity-contrast}
+res$contrast$summary
+res$plot$diff
+```
